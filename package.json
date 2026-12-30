@@ -1,0 +1,29 @@
+{
+  "name": "christmas-hearth",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A cozy, painterly stone-and-timber holiday fireplace with interactive antigravity physics, floating logs, rising winter snow, and synthesized Web Audio.",
+  "homepage": "https://antigravity-hearth-933835009553.us-west2.run.app",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/scottdensmore/christmas-hearth.git"
+  },
+  "keywords": [
+    "fireplace",
+    "holiday",
+    "html5-canvas",
+    "web-audio",
+    "antigravity",
+    "interactive",
+    "cozy",
+    "ambient"
+  ],
+  "license": "MIT",
+  "scripts": {
+    "start": "node server.js",
+    "check": "node --check server.js && node --check public/app.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
