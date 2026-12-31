@@ -414,14 +414,196 @@
     },
   ];
 
+  // --- Pre-baked Organic Flame & Smoke Sprites (turbulent feathered silhouettes, zero hard edges) ---
+  function createOrganicSprite(w, h, colorStops, seedOffset = 0, isSmoke = false) {
+    const off = document.createElement('canvas');
+    off.width = w;
+    off.height = h;
+    const octx = off.getContext('2d');
+    const img = octx.createImageData(w, h);
+    const data = img.data;
+
+    const cx = w * 0.5;
+    const cy = isSmoke ? h * 0.5 : h * 0.62;
+    const rx = w * 0.44;
+    const ry = isSmoke ? h * 0.44 : h * 0.56;
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        // Taper width gently toward top for flame teardrop shape
+        const ny = (y - cy) / ry;
+        const taper = isSmoke ? 1.0 : ny < 0 ? Math.max(0.28, 1.0 + ny * 0.62) : 1.0 - ny * 0.18;
+        const nx = (x - cx) / (rx * taper);
+        const dist = Math.hypot(nx, ny);
+
+        // Layered organic noise perturbation for realistic wispy fire edges
+        const ang = Math.atan2(ny, nx);
+        const n1 = Math.sin(ang * 3.0 + dist * 4.5 + seedOffset) * 0.11;
+        const n2 = Math.cos(ang * 5.0 - dist * 7.2 + seedOffset * 1.9) * 0.065;
+        const n3 = Math.sin(nx * 5.2 + ny * 6.4 + seedOffset * 2.7) * 0.055;
+        const d = dist + (n1 + n2 + n3) * Math.min(1, dist * 1.25);
+
+        if (d >= 1.0) continue;
+
+        // Smooth cubic falloff to guaranteed 0 alpha before canvas edge
+        const falloff = Math.pow(1.0 - d, isSmoke ? 1.9 : 1.65);
+        const t = Math.max(0, Math.min(1, d));
+
+        // Interpolate colorStops: [{ stop, r, g, b, a }]
+        let c0 = colorStops[0];
+        let c1 = colorStops[colorStops.length - 1];
+        for (let k = 0; k < colorStops.length - 1; k++) {
+          if (t >= colorStops[k].stop && t <= colorStops[k + 1].stop) {
+            c0 = colorStops[k];
+            c1 = colorStops[k + 1];
+            break;
+          }
+        }
+        const span = Math.max(0.0001, c1.stop - c0.stop);
+        const f = Math.max(0, Math.min(1, (t - c0.stop) / span));
+
+        const r = c0.r + (c1.r - c0.r) * f;
+        const g = c0.g + (c1.g - c0.g) * f;
+        const b = c0.b + (c1.b - c0.b) * f;
+        const a = (c0.a + (c1.a - c0.a) * f) * falloff;
+
+        const idx = (y * w + x) * 4;
+        data[idx] = r;
+        data[idx + 1] = g;
+        data[idx + 2] = b;
+        data[idx + 3] = Math.max(0, Math.min(255, Math.round(a * 255)));
+      }
+    }
+
+    octx.putImageData(img, 0, 0);
+    return off;
+  }
+
+  const fireSprites = {
+    core: createOrganicSprite(72, 96, [
+      { stop: 0.0, r: 255, g: 252, b: 230, a: 0.95 },
+      { stop: 0.35, r: 255, g: 224, b: 120, a: 0.80 },
+      { stop: 0.72, r: 255, g: 148, b: 32, a: 0.35 },
+      { stop: 1.0, r: 220, g: 64, b: 8, a: 0.0 },
+    ], 0.4),
+    gold: createOrganicSprite(72, 96, [
+      { stop: 0.0, r: 255, g: 216, b: 92, a: 0.88 },
+      { stop: 0.40, r: 255, g: 140, b: 24, a: 0.72 },
+      { stop: 0.76, r: 224, g: 58, b: 10, a: 0.28 },
+      { stop: 1.0, r: 150, g: 22, b: 4, a: 0.0 },
+    ], 1.7),
+    orange: createOrganicSprite(72, 96, [
+      { stop: 0.0, r: 255, g: 134, b: 24, a: 0.82 },
+      { stop: 0.45, r: 226, g: 62, b: 10, a: 0.60 },
+      { stop: 0.80, r: 158, g: 24, b: 5, a: 0.22 },
+      { stop: 1.0, r: 90, g: 10, b: 2, a: 0.0 },
+    ], 3.1),
+    crimson: createOrganicSprite(72, 96, [
+      { stop: 0.0, r: 210, g: 52, b: 10, a: 0.65 },
+      { stop: 0.50, r: 140, g: 22, b: 6, a: 0.38 },
+      { stop: 0.85, r: 72, g: 10, b: 4, a: 0.12 },
+      { stop: 1.0, r: 40, g: 6, b: 4, a: 0.0 },
+    ], 4.6),
+    smoke: createOrganicSprite(72, 72, [
+      { stop: 0.0, r: 28, g: 18, b: 14, a: 0.42 },
+      { stop: 0.55, r: 22, g: 14, b: 11, a: 0.22 },
+      { stop: 1.0, r: 16, g: 10, b: 8, a: 0.0 },
+    ], 2.2, true),
+  };
+
   // Particles
+  const flameParcels = [];
+  const smokeParcels = [];
+  const coals = [];
   const embers = [];
   const fgSparks = [];
   const snow = [];
   const steam = [];
   const stars = [];
 
+  const FLAME_COUNT = 190;
+  const SMOKE_COUNT = 26;
+
+  function createFlameParcel(randomAge = false, forcePos = null) {
+    // Spawn directly along one of the live logs or between the hot coals
+    const useLog = !forcePos && Math.random() < 0.78;
+    let sx, sy;
+    if (forcePos) {
+      sx = forcePos.x + (Math.random() - 0.5) * 0.12;
+      sy = forcePos.y + (Math.random() - 0.5) * 0.08;
+    } else if (useLog) {
+      const log = logs[Math.floor(Math.random() * logs.length)];
+      const along = (Math.random() - 0.5) * log.widthRatio * 0.76;
+      const ca = Math.cos(log.angle);
+      const sa = Math.sin(log.angle);
+      sx = log.x + along * ca + (Math.random() - 0.5) * 0.04;
+      sy = log.y + along * sa + (Math.random() - 0.5) * 0.045;
+    } else {
+      sx = 0.28 + Math.random() * 0.44;
+      sy = 0.80 + Math.random() * 0.12;
+    }
+
+    const life = randomAge ? Math.random() : 1.0;
+    const isFront = Math.random() < 0.38;
+    const baseSize = isFront
+      ? 0.055 + Math.random() * 0.065
+      : 0.085 + Math.random() * 0.105;
+
+    return {
+      x: Math.max(0.14, Math.min(0.86, sx)),
+      y: Math.max(0.16, Math.min(0.94, sy)),
+      vx: (Math.random() - 0.5) * 0.14,
+      vy: -(0.18 + Math.random() * 0.32),
+      life,
+      decay: (isFront ? 1.15 : 0.88) + Math.random() * 0.75,
+      size: baseSize,
+      seed: Math.random() * Math.PI * 2,
+      layer: isFront ? 'front' : 'back',
+      hotness: 0.78 + Math.random() * 0.26,
+      orbitAngle: Math.random() * Math.PI * 2,
+      orbitRadius: 0.05 + Math.random() * 0.22,
+      orbitSpeed: (Math.random() < 0.5 ? 1 : -1) * (1.2 + Math.random() * 1.9),
+    };
+  }
+
+  function createSmokeParcel(randomAge = false) {
+    return {
+      x: 0.28 + Math.random() * 0.44,
+      y: randomAge ? 0.05 + Math.random() * 0.55 : 0.42 + Math.random() * 0.18,
+      vx: (Math.random() - 0.5) * 0.06,
+      vy: -(0.10 + Math.random() * 0.14),
+      life: randomAge ? Math.random() : 1.0,
+      decay: 0.35 + Math.random() * 0.25,
+      size: 0.14 + Math.random() * 0.14,
+      seed: Math.random() * Math.PI * 2,
+    };
+  }
+
   function initParticles() {
+    flameParcels.length = 0;
+    for (let i = 0; i < FLAME_COUNT; i++) {
+      flameParcels.push(createFlameParcel(true));
+    }
+
+    smokeParcels.length = 0;
+    for (let i = 0; i < SMOKE_COUNT; i++) {
+      smokeParcels.push(createSmokeParcel(true));
+    }
+
+    coals.length = 0;
+    for (let i = 0; i < 34; i++) {
+      const spread = (i / 33) - 0.5;
+      coals.push({
+        x: 0.50 + spread * 0.58 + (Math.random() - 0.5) * 0.06,
+        y: 0.85 + Math.random() * 0.11 - (1 - Math.abs(spread) * 2) * 0.03,
+        rx: 0.022 + Math.random() * 0.036,
+        ry: 0.011 + Math.random() * 0.018,
+        phase: Math.random() * Math.PI * 2,
+        speed: 1.4 + Math.random() * 2.8,
+        bright: 0.55 + Math.random() * 0.45,
+      });
+    }
+
     embers.length = 0;
     for (let i = 0; i < 95; i++) {
       embers.push(createEmber(true));
@@ -482,7 +664,7 @@
   }
 
   function spawnNudgeSparks(normX, normY) {
-    const count = reducedMotion ? 10 : 32;
+    const count = reducedMotion ? 10 : 34;
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
       const spd = 0.28 + Math.random() * 0.95;
@@ -499,6 +681,17 @@
         orbitSpeed: (Math.random() < 0.5 ? 1 : -1) * (1.8 + Math.random() * 2.1),
         hue: 32 + Math.random() * 22,
       });
+    }
+
+    // Also burst a lively flare of turbulent flame parcels from the poke point
+    const flareCount = reducedMotion ? 8 : 26;
+    for (let i = 0; i < flareCount; i++) {
+      const p = createFlameParcel(false, { x: normX, y: normY });
+      p.vx += (Math.random() - 0.5) * 0.55;
+      p.vy += (state.gravity < -0.05 ? 0.35 : -0.45) - Math.random() * 0.25;
+      p.hotness = 1.05;
+      p.size *= 1.18;
+      flameParcels.push(p);
     }
 
     // Add a few stray sparks that escape gently across the stone hearth foreground
@@ -946,6 +1139,76 @@
       }
     });
 
+    // 1b. Update Turbulent Volumetric Flame Parcels
+    const energyBoost = 0.85 + state.fireEnergy * 0.38;
+    for (let i = flameParcels.length - 1; i >= 0; i--) {
+      const p = flameParcels[i];
+      p.life -= p.decay * (zeroWeight > 0.35 ? 0.68 : 1.0) * sdt;
+
+      if (zeroWeight > 0.35) {
+        // Microgravity swirling flame tendrils around central diffusion core
+        p.orbitAngle += p.orbitSpeed * sdt;
+        const swirlR = p.orbitRadius * (0.65 + 0.55 * p.life);
+        const tx = 0.50 + Math.cos(p.orbitAngle) * swirlR;
+        const ty = 0.50 + Math.sin(p.orbitAngle) * swirlR * 0.86;
+        p.vx += (tx - p.x) * 5.2 * sdt;
+        p.vy += (ty - p.y) * 5.2 * sdt;
+        p.vx *= Math.exp(-2.6 * sdt);
+        p.vy *= Math.exp(-2.6 * sdt);
+      } else {
+        // Multi-octave curl-like thermal turbulence for natural licking flame tongues
+        const flowSign = g >= 0 ? -1 : 1; // Upward in positive g, gracefully downward in -0.3g
+        const speedScale = g >= 0 ? (0.82 + g * 0.72) : (0.52 + invWeight * 0.65);
+        const buoyancy = flowSign * (1.15 * speedScale * energyBoost);
+
+        const curlX =
+          Math.sin(p.y * 12.0 + flowSign * t * 7.4 + p.seed) * 0.78 +
+          Math.cos(p.y * 23.0 + flowSign * t * 12.6 + p.x * 11.0) * 0.38;
+        const curlY =
+          Math.cos(p.x * 15.0 - t * 6.0 + p.seed * 1.4) * 0.28;
+
+        // Chimney draft pinches rising flames organically inward into dancing tips
+        const progress = 1.0 - p.life;
+        const pinch = (0.50 - p.x) * (0.85 + progress * 1.65);
+
+        p.vx += (curlX + pinch) * sdt;
+        p.vy += (buoyancy + curlY) * sdt;
+        p.vx *= Math.exp(-2.1 * sdt);
+        p.vy *= Math.exp(-1.55 * sdt);
+      }
+
+      p.x += p.vx * sdt;
+      p.y += p.vy * sdt;
+
+      if (p.life <= 0 || p.y < -0.08 || p.y > 1.08 || p.x < -0.05 || p.x > 1.05) {
+        if (flameParcels.length > FLAME_COUNT) {
+          flameParcels.splice(i, 1);
+        } else {
+          flameParcels[i] = createFlameParcel(false);
+        }
+      }
+    }
+
+    // 1c. Update Subtle Chimney Smoke Wisps
+    for (let i = 0; i < smokeParcels.length; i++) {
+      const sm = smokeParcels[i];
+      sm.life -= sm.decay * sdt;
+      const driftSign = g >= -0.05 ? -1 : 1;
+      sm.vx += (Math.sin(t * 1.9 + sm.seed + sm.y * 6) * 0.14 + (0.5 - sm.x) * 0.35) * sdt;
+      sm.vy += (driftSign * 0.22 - sm.vy) * sdt * 1.6;
+      sm.vx *= Math.exp(-1.2 * sdt);
+      sm.x += sm.vx * sdt;
+      sm.y += sm.vy * sdt;
+
+      if (sm.life <= 0 || sm.y < -0.15 || sm.y > 1.15) {
+        smokeParcels[i] = createSmokeParcel(false);
+        if (g < -0.05) {
+          smokeParcels[i].y = 0.45 + Math.random() * 0.15;
+          smokeParcels[i].vy = 0.08;
+        }
+      }
+    }
+
     // 2. Update Firebox Embers
     for (let i = embers.length - 1; i >= 0; i--) {
       const e = embers[i];
@@ -1175,25 +1438,61 @@
       }
     }
 
-    // 2. Glowing Coal & Ash Hearth Bed at bottom
-    const bedGrad = ctx.createRadialGradient(
-      rx + rw * 0.5, ry + rh * 0.96, rw * 0.04,
-      rx + rw * 0.5, ry + rh * 0.96, rw * 0.52
-    );
-    const bedAlpha = (1 - zeroWeight * 0.45) * Math.min(1.1, energy);
-    bedGrad.addColorStop(0, `rgba(255, 190, 74, ${(0.92 * bedAlpha).toFixed(3)})`);
-    bedGrad.addColorStop(0.45, `rgba(218, 68, 16, ${(0.75 * bedAlpha).toFixed(3)})`);
-    bedGrad.addColorStop(1, 'rgba(30, 10, 4, 0)');
-    ctx.fillStyle = bedGrad;
-    ctx.fillRect(rx, ry + rh * 0.65, rw, rh * 0.38);
+    // 2. Glowing Coal & Ash Hearth Bed with individually pulsing charcoal embers
+    const bedAlpha = (1 - zeroWeight * 0.55) * (1 - invWeight * 0.45) * Math.min(1.15, energy);
+    if (bedAlpha > 0.03) {
+      const bedGrad = ctx.createRadialGradient(
+        rx + rw * 0.5, ry + rh * 0.94, rw * 0.04,
+        rx + rw * 0.5, ry + rh * 0.94, rw * 0.54
+      );
+      bedGrad.addColorStop(0, `rgba(255, 168, 52, ${(0.88 * bedAlpha).toFixed(3)})`);
+      bedGrad.addColorStop(0.45, `rgba(204, 54, 12, ${(0.72 * bedAlpha).toFixed(3)})`);
+      bedGrad.addColorStop(1, 'rgba(28, 8, 3, 0)');
+      ctx.fillStyle = bedGrad;
+      ctx.fillRect(rx, ry + rh * 0.68, rw, rh * 0.34);
 
-    // 3. Back Flame Layer (deep crimson-orange heat body)
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < coals.length; i++) {
+        const c = coals[i];
+        const pulse = 0.55 + 0.45 * Math.sin(t * c.speed + c.phase);
+        const ca = c.bright * pulse * bedAlpha;
+        const cx = rx + c.x * rw;
+        const cy = ry + c.y * rh;
+        const cr = Math.max(c.rx * rw, c.ry * rh) * 1.45;
+        const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, cr);
+        cg.addColorStop(0, `rgba(255, 224, 128, ${(0.72 * ca).toFixed(3)})`);
+        cg.addColorStop(0.42, `rgba(242, 86, 16, ${(0.52 * ca).toFixed(3)})`);
+        cg.addColorStop(1, 'rgba(140, 20, 4, 0)');
+        ctx.fillStyle = cg;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, c.rx * rw * 1.5, c.ry * rh * 1.4, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 2b. Subtle Chimney Smoke Wisps rising into the dark shadowed stone arch
+    ctx.save();
+    for (let i = 0; i < smokeParcels.length; i++) {
+      const sm = smokeParcels[i];
+      const a = Math.sin(Math.max(0, Math.min(1, sm.life)) * Math.PI) * 0.42;
+      if (a <= 0.01) continue;
+      const sw = sm.size * rw * (1.35 - sm.life * 0.45);
+      const sx = rx + sm.x * rw;
+      const sy = ry + sm.y * rh;
+      ctx.globalAlpha = a;
+      ctx.drawImage(fireSprites.smoke, sx - sw * 0.5, sy - sw * 0.5, sw, sw);
+    }
+    ctx.restore();
+
+    // 3. Back Flame Layer (volumetric roaring body behind the logs)
     drawFlames(rx, ry, rw, rh, t, g, energy, 'back');
 
     // 4. Separate WebP Firewood Log Sprites with real physics
     drawLogs(rx, ry, rw, rh, energy);
 
-    // 5. Front Flame Layer (lively golden tongues & luminous core)
+    // 5. Front Flame Layer (nimble licking tongues wrapping in front of logs)
     drawFlames(rx, ry, rw, rh, t, g, energy, 'front');
 
     // 6. Glowing Embers & Sparks inside firebox
@@ -1249,16 +1548,17 @@
       ctx.rotate(log.angle);
 
       // Soft dark contact shadow behind log
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-      ctx.shadowBlur = 12 * state.view.scale;
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
+      ctx.shadowBlur = 14 * state.view.scale;
       ctx.drawImage(sprite, -lw * 0.5, -lh * 0.5, lw, lh);
       ctx.shadowBlur = 0;
 
-      // Subtle warm firelight underglow pulse on log
+      // Dynamic warm firelight rim/underglow pulse hugging the charred underside
       ctx.globalCompositeOperation = 'screen';
-      const glowGrad = ctx.createRadialGradient(0, lh * 0.16, lw * 0.04, 0, lh * 0.12, lw * 0.48);
-      const glowA = Math.min(0.42, 0.18 * log.glow * energy);
-      glowGrad.addColorStop(0, `rgba(255, 146, 44, ${glowA.toFixed(3)})`);
+      const glowGrad = ctx.createRadialGradient(0, lh * 0.14, lw * 0.04, 0, lh * 0.1, lw * 0.5);
+      const glowA = Math.min(0.48, 0.22 * log.glow * energy);
+      glowGrad.addColorStop(0, `rgba(255, 152, 46, ${glowA.toFixed(3)})`);
+      glowGrad.addColorStop(0.6, `rgba(220, 74, 14, ${(glowA * 0.45).toFixed(3)})`);
       glowGrad.addColorStop(1, 'rgba(255, 96, 18, 0)');
       ctx.fillStyle = glowGrad;
       ctx.fillRect(-lw * 0.5, -lh * 0.5, lw, lh);
@@ -1269,29 +1569,45 @@
 
   function drawFlames(rx, ry, rw, rh, t, g, energy, layer) {
     const zeroWeight = Math.max(0, 1 - Math.abs(g) / 0.14);
-    const invWeight = Math.max(0, -g / 0.3);
 
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
 
-    // Zero-G spherical luminous flame orb in center of the log orbit (feathered, zero hard edges)
+    // 1. Soft ambient combustion glow nestled around the log stack (depth & warmth)
+    if (layer === 'back' && zeroWeight < 0.85) {
+      const cx = rx + rw * 0.5;
+      const cy = ry + rh * (g < -0.05 ? 0.36 : 0.72);
+      const auraR = rw * (0.34 + energy * 0.06);
+      const aura = ctx.createRadialGradient(cx, cy, auraR * 0.05, cx, cy, auraR);
+      const a = (1 - zeroWeight) * Math.min(0.55, 0.34 * energy);
+      aura.addColorStop(0, `rgba(255, 140, 32, ${a.toFixed(3)})`);
+      aura.addColorStop(0.5, `rgba(218, 56, 10, ${(a * 0.52).toFixed(3)})`);
+      aura.addColorStop(1, 'rgba(160, 20, 4, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(cx, cy, auraR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 2. Microgravity spherical diffusion flame core (0.0g Ember Orbit)
     if (zeroWeight > 0.05) {
       const cx = rx + rw * 0.5;
       const cy = ry + rh * 0.5;
-      const baseR = rw * (0.16 + energy * 0.045) * (0.55 + zeroWeight * 0.45);
-      const orbAlpha = zeroWeight * (layer === 'back' ? 0.72 : 0.85);
+      const baseR = rw * (0.145 + energy * 0.04) * (0.55 + zeroWeight * 0.45);
+      const orbAlpha = zeroWeight * (layer === 'back' ? 0.68 : 0.82);
 
-      const outerR = baseR * (layer === 'back' ? 2.4 : 1.55);
+      const outerR = baseR * (layer === 'back' ? 2.45 : 1.55);
       const halo = ctx.createRadialGradient(cx, cy, baseR * 0.05, cx, cy, outerR);
       if (layer === 'back') {
-        halo.addColorStop(0, `rgba(255, 136, 36, ${(0.82 * orbAlpha).toFixed(3)})`);
-        halo.addColorStop(0.42, `rgba(228, 64, 14, ${(0.44 * orbAlpha).toFixed(3)})`);
-        halo.addColorStop(0.76, `rgba(180, 34, 6, ${(0.14 * orbAlpha).toFixed(3)})`);
-        halo.addColorStop(1, 'rgba(160, 24, 0, 0)');
+        halo.addColorStop(0, `rgba(255, 144, 38, ${(0.80 * orbAlpha).toFixed(3)})`);
+        halo.addColorStop(0.38, `rgba(226, 68, 16, ${(0.42 * orbAlpha).toFixed(3)})`);
+        // Subtle authentic microgravity diffusion flame sapphire-blue outer whisper
+        halo.addColorStop(0.68, `rgba(92, 148, 224, ${(0.14 * orbAlpha).toFixed(3)})`);
+        halo.addColorStop(1, 'rgba(40, 60, 110, 0)');
       } else {
-        halo.addColorStop(0, `rgba(255, 250, 218, ${(0.95 * orbAlpha).toFixed(3)})`);
-        halo.addColorStop(0.32, `rgba(255, 202, 92, ${(0.68 * orbAlpha).toFixed(3)})`);
-        halo.addColorStop(0.66, `rgba(255, 118, 28, ${(0.24 * orbAlpha).toFixed(3)})`);
+        halo.addColorStop(0, `rgba(255, 252, 224, ${(0.92 * orbAlpha).toFixed(3)})`);
+        halo.addColorStop(0.32, `rgba(255, 204, 96, ${(0.64 * orbAlpha).toFixed(3)})`);
+        halo.addColorStop(0.66, `rgba(255, 118, 28, ${(0.22 * orbAlpha).toFixed(3)})`);
         halo.addColorStop(1, 'rgba(255, 80, 10, 0)');
       }
       ctx.fillStyle = halo;
@@ -1299,22 +1615,22 @@
       ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
       ctx.fill();
 
-      // Soft swirling plasma lobes orbiting around the flame core
+      // Swirling feathered combustion lobes
       const lobes = layer === 'back' ? 4 : 3;
       for (let i = 0; i < lobes; i++) {
         const a = t * (layer === 'back' ? 1.15 : -1.55) + (i * Math.PI * 2) / lobes;
-        const dist = baseR * (0.42 + 0.12 * Math.sin(t * 2.8 + i * 1.9));
+        const dist = baseR * (0.38 + 0.12 * Math.sin(t * 2.8 + i * 1.9));
         const lx = cx + Math.cos(a) * dist;
         const ly = cy + Math.sin(a) * dist * 0.85;
-        const lr = baseR * (layer === 'back' ? 1.15 : 0.72);
+        const lr = baseR * (layer === 'back' ? 1.1 : 0.68);
         const lg = ctx.createRadialGradient(lx, ly, 0, lx, ly, lr);
         if (layer === 'back') {
-          lg.addColorStop(0, `rgba(255, 128, 30, ${(0.45 * orbAlpha).toFixed(3)})`);
-          lg.addColorStop(0.6, `rgba(235, 68, 14, ${(0.16 * orbAlpha).toFixed(3)})`);
+          lg.addColorStop(0, `rgba(255, 132, 30, ${(0.42 * orbAlpha).toFixed(3)})`);
+          lg.addColorStop(0.6, `rgba(232, 64, 14, ${(0.15 * orbAlpha).toFixed(3)})`);
           lg.addColorStop(1, 'rgba(200, 40, 0, 0)');
         } else {
-          lg.addColorStop(0, `rgba(255, 232, 148, ${(0.48 * orbAlpha).toFixed(3)})`);
-          lg.addColorStop(0.55, `rgba(255, 152, 42, ${(0.18 * orbAlpha).toFixed(3)})`);
+          lg.addColorStop(0, `rgba(255, 236, 158, ${(0.46 * orbAlpha).toFixed(3)})`);
+          lg.addColorStop(0.55, `rgba(255, 154, 42, ${(0.16 * orbAlpha).toFixed(3)})`);
           lg.addColorStop(1, 'rgba(255, 96, 18, 0)');
         }
         ctx.fillStyle = lg;
@@ -1324,74 +1640,48 @@
       }
     }
 
-    // Classic / Lunar / Inverted organic curling flame ribbons
-    const ribbonWeight = 1 - zeroWeight * 0.72;
-    if (ribbonWeight > 0.05) {
-      const tongues = layer === 'back' ? 9 : 7;
-      const heightStretch = g >= 0 ? 1.0 + (1 - g) * 0.28 : 0.88;
-      const dir = invWeight > 0.35 ? 1 : -1; // Inverted flames curl playfully downward from floating logs!
+    // 3. Velocity-Aligned Turbulent Volumetric Flame Parcels (realistic blackbody wood fire)
+    const energyScale = Math.min(1.28, 0.82 + energy * 0.34);
+    for (let i = 0; i < flameParcels.length; i++) {
+      const p = flameParcels[i];
+      if (p.layer !== layer) continue;
 
-      for (let i = 0; i < tongues; i++) {
-        const frac = tongues === 1 ? 0.5 : i / (tongues - 1);
-        const archCenter = 1 - Math.abs(frac - 0.5) * 1.45;
-        const seed = i * 2.17 + (layer === 'front' ? 4.3 : 0);
+      const life = Math.max(0, Math.min(1, p.life));
+      if (life <= 0.01) continue;
 
-        const baseX = rx + rw * (0.24 + frac * 0.52) + Math.sin(t * 2.4 + seed) * rw * 0.025;
-        const baseY =
-          invWeight > 0.35
-            ? ry + rh * (0.34 + (1 - archCenter) * 0.14)
-            : ry + rh * (0.79 - archCenter * 0.06);
+      // Smooth fade-in at birth (no popping) and natural wispy fade-out at tip
+      const birthFade = Math.min(1, (1.0 - life) * 7.5);
+      const tipFade = Math.pow(life, 0.72);
+      const temp = Math.min(1, Math.pow(life, 0.78) * p.hotness);
 
-        const flameH =
-          rh *
-          (layer === 'back' ? 0.42 : 0.30) *
-          (0.62 + archCenter * 0.55) *
-          heightStretch *
-          (0.84 + 0.24 * Math.sin(t * (4.6 + (i % 3) * 1.4) + seed)) *
-          Math.min(1.3, 0.78 + energy * 0.35);
+      // Select blackbody thermal sprite by live parcel temperature
+      let sprite;
+      if (temp > 0.76) sprite = fireSprites.core;
+      else if (temp > 0.50) sprite = fireSprites.gold;
+      else if (temp > 0.25) sprite = fireSprites.orange;
+      else sprite = fireSprites.crimson;
 
-        const flameW = rw * (layer === 'back' ? 0.12 : 0.078) * (0.75 + archCenter * 0.4);
-        const sway1 = Math.sin(t * (3.8 + (i % 4) * 0.7) + seed) * rw * 0.055;
-        const sway2 = Math.cos(t * (5.5 + (i % 3) * 0.9) + seed * 1.3) * rw * 0.072;
+      const px = rx + p.x * rw;
+      const py = ry + p.y * rh;
 
-        const tipX = baseX + sway2;
-        const tipY = baseY + dir * flameH;
+      // Parcels expand slightly on ignition then taper into delicate dancing tips
+      const sizeCurve = 0.42 + Math.sin(life * Math.PI * 0.85) * 0.72;
+      const speed = Math.hypot(p.vx, p.vy);
+      const stretch = zeroWeight > 0.45 ? 1.05 : Math.min(2.15, 1.12 + speed * 0.85);
+      const w = p.size * rw * sizeCurve * energyScale;
+      const h = w * (1.28 * stretch);
 
-        const grad = ctx.createLinearGradient(baseX, baseY, tipX, tipY);
-        const aMult = ribbonWeight * (layer === 'back' ? 0.52 : 0.72);
-        if (layer === 'back') {
-          grad.addColorStop(0, `rgba(255, 112, 22, ${(0.88 * aMult).toFixed(3)})`);
-          grad.addColorStop(0.5, `rgba(232, 64, 14, ${(0.62 * aMult).toFixed(3)})`);
-          grad.addColorStop(1, 'rgba(180, 28, 6, 0)');
-        } else {
-          grad.addColorStop(0, `rgba(255, 246, 198, ${(0.95 * aMult).toFixed(3)})`);
-          grad.addColorStop(0.35, `rgba(255, 192, 68, ${(0.78 * aMult).toFixed(3)})`);
-          grad.addColorStop(0.75, `rgba(255, 108, 22, ${(0.36 * aMult).toFixed(3)})`);
-          grad.addColorStop(1, 'rgba(255, 76, 12, 0)');
-        }
+      // Align flame teardrop along live velocity vector so it curls naturally with drafts
+      const angle = speed > 0.03 ? Math.atan2(p.vy, p.vx) + Math.PI * 0.5 : 0;
 
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.moveTo(baseX - flameW, baseY);
-        ctx.bezierCurveTo(
-          baseX - flameW * 0.95 + sway1 * 0.4,
-          baseY + dir * flameH * 0.36,
-          baseX - flameW * 0.25 + sway1,
-          baseY + dir * flameH * 0.74,
-          tipX,
-          tipY
-        );
-        ctx.bezierCurveTo(
-          baseX + flameW * 0.25 + sway1,
-          baseY + dir * flameH * 0.74,
-          baseX + flameW * 0.95 + sway1 * 0.4,
-          baseY + dir * flameH * 0.36,
-          baseX + flameW,
-          baseY
-        );
-        ctx.closePath();
-        ctx.fill();
-      }
+      const layerOpacity = layer === 'back' ? 0.58 : 0.46;
+      ctx.globalAlpha = Math.min(0.92, birthFade * tipFade * layerOpacity * energyScale);
+
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(angle);
+      ctx.drawImage(sprite, -w * 0.5, -h * 0.56, w, h);
+      ctx.restore();
     }
 
     ctx.restore();

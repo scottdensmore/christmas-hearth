@@ -1,4 +1,5 @@
 .git/
+.github/
 .env*
 docs/
 README.md
